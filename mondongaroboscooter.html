@@ -1,0 +1,446 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Mondonga: La Fuga - Niveles</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            background-color: #1a1a1a;
+            font-family: 'Arial Black', sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            border: 6px solid #fff;
+            box-shadow: 0 0 30px rgba(0,0,0,0.8);
+            border-radius: 4px;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        /* Botón mejorado */
+        #start-btn {
+            position: absolute;
+            top: 60%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            padding: 20px 40px;
+            font-size: 28px;
+            font-family: 'Arial Black', sans-serif;
+            color: white;
+            background: linear-gradient(to bottom, #ff7675, #d63031);
+            border: 4px solid #fff;
+            border-radius: 15px;
+            cursor: pointer;
+            text-transform: uppercase;
+            box-shadow: 0 8px #b71540;
+            z-index: 20;
+            /* Animación de pulso */
+            animation: pulse 1.5s infinite;
+        }
+
+        #start-btn:active {
+            box-shadow: 0 2px #b71540;
+            transform: translate(-50%, -48%);
+        }
+
+        @keyframes pulse {
+            0% { transform: translate(-50%, -50%) scale(1); }
+            50% { transform: translate(-50%, -50%) scale(1.05); }
+            100% { transform: translate(-50%, -50%) scale(1); }
+        }
+
+        /* Capa de información (HUD) */
+        #hud {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            width: 780px;
+            display: flex;
+            justify-content: space-between;
+            color: #fff;
+            font-size: 20px;
+            text-shadow: 2px 2px 0 #000;
+            pointer-events: none;
+            z-index: 5;
+        }
+        
+        #title-overlay {
+            position: absolute;
+            top: 20%;
+            width: 100%;
+            text-align: center;
+            color: white;
+            font-size: 50px;
+            text-shadow: 4px 4px 0 #000;
+            pointer-events: none;
+            z-index: 5;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="450"></canvas>
+        
+        <div id="hud">
+            <div>NIVEL: <span id="level-display">1</span></div>
+            <div>DISTANCIA: <span id="score">0</span>m</div>
+        </div>
+
+        <div id="title-overlay">MONDONGOS ESCAPE</div>
+
+        <button id="start-btn">INICIAR ESCAPE</button>
+    </div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const startBtn = document.getElementById('start-btn');
+    const scoreElement = document.getElementById('score');
+    const levelElement = document.getElementById('level-display');
+    const titleOverlay = document.getElementById('title-overlay');
+
+    // Configuración de niveles
+    const LEVELS = [
+        { id: 1, name: "El Barrio", speed: 6, distance: 1500, sky: ['#87CEEB', '#E0F7FA'] },
+        { id: 2, name: "La Avenida", speed: 9, distance: 2500, sky: ['#fdcb6e', '#ff7675'] }, // Atardecer
+        { id: 3, name: "La Autopista", speed: 13, distance: 4000, sky: ['#2d3436', '#636e72'] } // Noche
+    ];
+
+    // Variables de estado
+    let currentLevelIndex = 0;
+    let gameRunning = false;
+    let frames = 0;
+    let score = 0;
+    let obstacles = [];
+    
+    // Configuración actual del nivel
+    let currentSpeed = 0;
+    let goalDistance = 0;
+    
+    // Objeto Mondongo (Jugador)
+    const mondongo = {
+        x: 150, // Un poco más adelante para que se vea la policía atrás
+        y: 300,
+        width: 40,
+        height: 60,
+        dy: 0,
+        jumpPower: -13,
+        gravity: 0.7,
+        grounded: false,
+        
+        draw: function() {
+            // Bufanda al viento (efecto velocidad)
+            ctx.fillStyle = '#e17055';
+            ctx.fillRect(this.x - 20, this.y + 10, 20, 10);
+            
+            // Cuerpo
+            ctx.fillStyle = '#6c5ce7';
+            ctx.fillRect(this.x, this.y, this.width, this.height);
+            
+            // Scooter
+            ctx.fillStyle = '#fab1a0'; // Manillar
+            ctx.fillRect(this.x + 30, this.y + 20, 5, 40);
+            ctx.fillStyle = '#74b9ff'; // Base scooter
+            ctx.fillRect(this.x - 10, this.y + 50, 60, 10);
+            
+            // Ruedas (girando visualmente simple)
+            ctx.fillStyle = '#000';
+            let wheelOffset = (frames % 10) > 5 ? 1 : 0; // Efecto vibración
+            ctx.beginPath();
+            ctx.arc(this.x, this.y + 60 + wheelOffset, 10, 0, Math.PI * 2);
+            ctx.arc(this.x + 50, this.y + 60 + wheelOffset, 10, 0, Math.PI * 2);
+            ctx.fill();
+
+            // Cara
+            ctx.fillStyle = '#ffeaa7';
+            ctx.fillRect(this.x + 10, this.y + 5, 25, 25);
+            // Ojos mirando atrás (preocupado)
+            ctx.fillStyle = '#000';
+            ctx.fillRect(this.x + 15, this.y + 12, 5, 5); 
+        },
+        update: function() {
+            this.dy += this.gravity;
+            this.y += this.dy;
+
+            // Colisión suelo (piso en y=360)
+            if (this.y + this.height > 360) {
+                this.y = 360 - this.height;
+                this.dy = 0;
+                this.grounded = true;
+            } else {
+                this.grounded = false;
+            }
+        },
+        jump: function() {
+            if (this.grounded) this.dy = this.jumpPower;
+        }
+    };
+
+    // La Policía (Perseguidor)
+    const police = {
+        x: 10,
+        y: 290,
+        width: 90,
+        height: 50,
+        
+        draw: function() {
+            // Carrocería
+            ctx.fillStyle = '#2d3436';
+            ctx.fillRect(this.x, this.y + 20, this.width, 40);
+            ctx.fillStyle = '#fff'; // Ventana
+            ctx.fillRect(this.x + 20, this.y, 50, 20);
+            
+            // Sirenas (Parpadean)
+            if (frames % 20 < 10) {
+                ctx.fillStyle = '#ff0000'; // Rojo
+                ctx.fillRect(this.x + 10, this.y - 10, 20, 15);
+                ctx.fillStyle = '#550000'; // Azul apagado
+                ctx.fillRect(this.x + 60, this.y - 10, 20, 15);
+            } else {
+                ctx.fillStyle = '#550000'; // Rojo apagado
+                ctx.fillRect(this.x + 10, this.y - 10, 20, 15);
+                ctx.fillStyle = '#0000ff'; // Azul encendido
+                ctx.fillRect(this.x + 60, this.y - 10, 20, 15);
+            }
+            
+            // Ruedas
+            ctx.fillStyle = '#000';
+            ctx.beginPath();
+            ctx.arc(this.x + 20, this.y + 60, 12, 0, Math.PI*2);
+            ctx.arc(this.x + 70, this.y + 60, 12, 0, Math.PI*2);
+            ctx.fill();
+
+            // Texto POLICE
+            ctx.fillStyle = '#fff';
+            ctx.font = '10px Arial';
+            ctx.fillText('POLICIA', this.x + 25, this.y + 45);
+        }
+    };
+
+    // La Casa (Meta del nivel final)
+    const house = {
+        x: 0,
+        y: 200,
+        visible: false,
+        draw: function() {
+            if(!this.visible) return;
+            // Casa grande
+            ctx.fillStyle = '#e84393';
+            ctx.fillRect(this.x, this.y, 150, 160);
+            // Techo
+            ctx.beginPath();
+            ctx.moveTo(this.x - 20, this.y);
+            ctx.lineTo(this.x + 75, this.y - 80);
+            ctx.lineTo(this.x + 170, this.y);
+            ctx.fillStyle = '#6c5ce7';
+            ctx.fill();
+            // Puerta abierta
+            ctx.fillStyle = '#000';
+            ctx.fillRect(this.x + 50, this.y + 80, 50, 80);
+        },
+        update: function() {
+            if(this.visible) this.x -= currentSpeed;
+        }
+    };
+
+    // Obstáculos
+    class Obstacle {
+        constructor() {
+            this.w = 30 + Math.random() * 30;
+            this.h = 30 + Math.random() * 40;
+            this.x = canvas.width;
+            this.y = 360 - this.h;
+            // Tipos: caja o valla
+            this.isSpike = Math.random() > 0.6; 
+        }
+        draw() {
+            if (this.isSpike) {
+                ctx.fillStyle = '#636e72'; // Piedra/Valla
+                ctx.beginPath();
+                ctx.moveTo(this.x, this.y + this.h);
+                ctx.lineTo(this.x + this.w/2, this.y);
+                ctx.lineTo(this.x + this.w, this.y + this.h);
+                ctx.fill();
+            } else {
+                ctx.fillStyle = '#d63031'; // Caja Ladrillo
+                ctx.fillRect(this.x, this.y, this.w, this.h);
+                // Detalle caja
+                ctx.strokeStyle = '#fff';
+                ctx.strokeRect(this.x, this.y, this.w, this.h);
+            }
+        }
+        update() {
+            this.x -= currentSpeed;
+        }
+    }
+
+    // --- GAME LOOP & LOGIC ---
+
+    function init() {
+        startBtn.addEventListener('click', () => {
+            if (!gameRunning) startLevel();
+        });
+        
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space') mondongo.jump();
+        });
+        window.addEventListener('touchstart', () => mondongo.jump());
+    }
+
+    function startLevel() {
+        const levelData = LEVELS[currentLevelIndex];
+        
+        gameRunning = true;
+        titleOverlay.style.display = 'none';
+        startBtn.style.display = 'none'; // El botón desaparece al jugar
+        
+        currentSpeed = levelData.speed;
+        goalDistance = levelData.distance;
+        
+        // Reset para nivel
+        frames = 0;
+        score = 0;
+        obstacles = [];
+        mondongo.y = 300;
+        mondongo.dy = 0;
+        house.visible = false;
+        house.x = canvas.width + 200;
+
+        levelElement.innerText = (currentLevelIndex + 1) + " - " + levelData.name;
+        
+        loop();
+    }
+
+    function gameOver(win) {
+        gameRunning = false;
+        
+        // Fondo semitransparente
+        ctx.fillStyle = 'rgba(0,0,0,0.8)';
+        ctx.fillRect(0,0,canvas.width, canvas.height);
+        
+        titleOverlay.style.display = 'block';
+        startBtn.style.display = 'block'; // El botón reaparece
+
+        if (win) {
+            if (currentLevelIndex < LEVELS.length - 1) {
+                // Pasó el nivel, pero faltan más
+                titleOverlay.innerText = "¡NIVEL COMPLETADO!";
+                titleOverlay.style.color = "#55efc4";
+                startBtn.innerText = "SIGUIENTE NIVEL >>";
+                currentLevelIndex++;
+            } else {
+                // Ganó el juego completo
+                titleOverlay.innerHTML = "¡MONDONGO ESTÁ EN CASA!<br><span style='font-size:30px'>Escapaste con el scooter legendario.</span>";
+                titleOverlay.style.color = "#ffeaa7";
+                startBtn.innerText = "JUGAR DE NUEVO";
+                currentLevelIndex = 0; // Reiniciar todo
+            }
+        } else {
+            // Perdió
+            titleOverlay.innerHTML = "¡TE ATRAPÓ LA POLICÍA!<br><span style='font-size:30px'>Mondongo irá a la cárcel...</span>";
+            titleOverlay.style.color = "#ff7675";
+            startBtn.innerText = "REINTENTAR NIVEL";
+            // No cambiamos el índice para que repita el nivel
+        }
+    }
+
+    function loop() {
+        if (!gameRunning) return;
+        requestAnimationFrame(loop);
+        frames++;
+        score += Math.floor(currentSpeed / 4); // Score basado en velocidad
+        scoreElement.innerText = score + " / " + goalDistance;
+
+        // 1. Dibujar Fondo (Cielo)
+        const currentSky = LEVELS[currentLevelIndex].sky;
+        const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+        gradient.addColorStop(0, currentSky[0]);
+        gradient.addColorStop(1, currentSky[1]);
+        ctx.fillStyle = gradient;
+        ctx.fillRect(0,0, canvas.width, canvas.height);
+
+        // 2. Dibujar Suelo
+        ctx.fillStyle = '#2d3436';
+        ctx.fillRect(0, 360, canvas.width, 90);
+        // Líneas de calle
+        ctx.fillStyle = '#fff';
+        if ((frames % 20) < 10) { // Efecto movimiento calle
+            for(let i=0; i<canvas.width; i+=100) {
+                ctx.fillRect(i - (frames*currentSpeed)%100, 400, 60, 10);
+            }
+        }
+
+        // 3. Generar Obstáculos
+        // A mayor nivel, más obstáculos
+        let spawnRate = 90 - (currentLevelIndex * 15); 
+        if (frames % spawnRate === 0 && !house.visible) {
+             if (Math.random() > 0.2) obstacles.push(new Obstacle());
+        }
+
+        // 4. Actualizar Entidades
+        mondongo.update();
+        mondongo.draw();
+        police.draw(); // Dibujar siempre atrás
+
+        // 5. Manejo Obstáculos
+        for (let i = 0; i < obstacles.length; i++) {
+            let obs = obstacles[i];
+            obs.update();
+            obs.draw();
+
+            // Colisión
+            if (mondongo.x < obs.x + obs.w &&
+                mondongo.x + mondongo.width > obs.x &&
+                mondongo.y < obs.y + obs.h &&
+                mondongo.y + mondongo.height > obs.y) {
+                
+                // Efecto visual de choque
+                mondongo.x -= 10; // Retrocede hacia la policía
+                gameOver(false);
+                return;
+            }
+
+            // Limpiar memoria
+            if (obs.x + obs.w < 0) {
+                obstacles.splice(i, 1);
+                i--;
+            }
+        }
+
+        // 6. Condición de Victoria (Aparece la casa)
+        if (score >= goalDistance && !house.visible) {
+            house.visible = true;
+        }
+
+        if (house.visible) {
+            house.update();
+            house.draw();
+            // Si llega a la puerta
+            if (mondongo.x > house.x + 50) {
+                gameOver(true);
+            }
+        }
+    }
+
+    // Pantalla inicial
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0,0,canvas.width, canvas.height);
+    init();
+
+</script>
+</body>
+</html>
